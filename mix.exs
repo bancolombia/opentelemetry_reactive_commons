@@ -15,16 +15,6 @@ defmodule OpentelemetryReactiveCommons.MixProject do
       ],
       start_permanent: Mix.env() == :prod,
       test_coverage: [tool: ExCoveralls],
-      preferred_cli_env: [
-        credo: :test,
-        dialyzer: :test,
-        sobelow: :test,
-        coveralls: :test,
-        "coveralls.post": :test,
-        "coveralls.html": :test,
-        "coveralls.github": :test,
-        "coveralls.lcov": :test
-      ],
       deps: deps(),
       package: package(),
       description: description(),
@@ -43,20 +33,36 @@ defmodule OpentelemetryReactiveCommons.MixProject do
     ]
   end
 
+  def cli do
+    [
+      preferred_envs: [
+        credo: :test,
+        dialyzer: :test,
+        sobelow: :test,
+        coveralls: :test,
+        "coveralls.post": :test,
+        "coveralls.html": :test,
+        "coveralls.github": :test,
+        "coveralls.lcov": :test
+      ]
+    ]
+  end
+
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:opentelemetry_api, "~> 1.0"},
-      {:opentelemetry_process_propagator, "~> 0.3"},
-      {:opentelemetry_semantic_conventions, "~> 0.2"},
-      {:telemetry, "~> 0.4 or ~> 1.0"},
-      {:opentelemetry, "~> 1.0", only: [:dev, :test]},
-      {:opentelemetry_exporter, "~> 1.0", only: [:dev, :test]},
+      {:opentelemetry_api, "~> 1.5"},
+      {:opentelemetry_process_propagator, "~> 0.4"},
+      {:opentelemetry_semantic_conventions, "~> 1.27"},
+      {:telemetry, "~> 1.4"},
+      # Testing dependencies
+      {:opentelemetry, "~> 1.7", only: [:dev, :test]},
+      {:opentelemetry_exporter, "~> 1.11", only: [:dev, :test]},
       {:excoveralls, "~> 0.18", [only: [:dev, :test]]},
       {:credo, "~> 1.7", [only: [:dev, :test], runtime: false]},
-      {:sobelow, "~> 0.13", [only: [:dev, :test]]},
+      {:sobelow, "~> 0.19", [only: [:dev, :test]]},
       {:dialyxir, "~> 1.4", [only: [:dev, :test], runtime: false]},
-      {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
   end
 
