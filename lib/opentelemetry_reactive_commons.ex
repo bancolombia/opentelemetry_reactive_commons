@@ -33,6 +33,7 @@ defmodule OpentelemetryReactiveCommons do
   @spec setup(opts()) :: :ok
   def setup(_opts \\ []) do
     set_client_id()
+
     :telemetry.attach(
       {__MODULE__, :message_sent},
       [:async, :message, :sent],
@@ -150,44 +151,44 @@ defmodule OpentelemetryReactiveCommons do
 
     parent_context = OpentelemetryProcessPropagator.fetch_ctx(meta.caller)
 
-    parent_token =
-      if parent_context != :undefined do
-        OpenTelemetry.Ctx.attach(parent_context)
-      else
-        :undefined
-      end
+    span_opts = %{
+      start_time: start_time,
+      kind: :producer,
+      attributes: attributes
+    }
 
-    s =
-      OpenTelemetry.Tracer.start_span(@span_name_publish, %{
-        start_time: start_time,
-        kind: :producer,
-        attributes: attributes
-      })
+    case parent_context do
+      :undefined ->
+        record_publish_span(meta, span_opts)
+
+      ctx ->
+        token = OpenTelemetry.Ctx.attach(ctx)
+
+        try do
+          record_publish_span(meta, span_opts)
+        after
+          OpenTelemetry.Ctx.detach(token)
+        end
+    end
+  end
+
+  defp record_publish_span(meta, span_opts) do
+    s = OpenTelemetry.Tracer.start_span(@span_name_publish, span_opts)
 
     if meta[:result] !== :ok do
       OpenTelemetry.Span.set_status(s, OpenTelemetry.status(:error, format_error(meta.result)))
     end
 
     OpenTelemetry.Span.end_span(s)
-
-    if parent_token != :undefined do
-      OpenTelemetry.Ctx.detach(parent_token)
-    end
   end
 
-  defp client_id() do
+  defp client_id do
     Application.get_env(:opentelemetry_reactive_commons, :client_id)
   end
 
-  defp set_client_id() do
-    client_id =
-      case :inet.gethostname() do
-        {:ok, hostname} ->
-          to_string(hostname)
-
-        _ ->
-          "unknown"
-      end
+  defp set_client_id do
+    {:ok, hostname} = :inet.gethostname()
+    client_id = to_string(hostname)
 
     Application.put_env(:opentelemetry_reactive_commons, :client_id, client_id)
   end
