@@ -15,16 +15,11 @@ defmodule OpentelemetryReactiveCommons do
 
   """
 
-  alias OpenTelemetry.SemanticConventions.Trace
-  require Logger
-  require Trace
+  alias OpenTelemetry.SemConv.Incubating.MessagingAttributes
   require OpenTelemetry.Tracer
 
-  @messaging_destination_kind_exchange "exchange"
   @messaging_operation_send "send"
   @messaging_operation_process "process"
-  @messaging_protocol "AMQP"
-  @messaging_protocol_version "0.9.1"
   @messaging_system "rabbitmq"
   @span_name_publish "PUBLISH"
   @span_name_consume "CONSUME"
@@ -37,6 +32,8 @@ defmodule OpentelemetryReactiveCommons do
   """
   @spec setup(opts()) :: :ok
   def setup(_opts \\ []) do
+    set_client_id()
+
     :telemetry.attach(
       {__MODULE__, :message_sent},
       [:async, :message, :sent],
@@ -70,17 +67,15 @@ defmodule OpentelemetryReactiveCommons do
   def handle_message_received(_event, _measurements, event, _config) do
     attributes =
       %{
-        Trace.messaging_operation() => @messaging_operation_process,
-        Trace.messaging_system() => @messaging_system,
-        Trace.messaging_destination() => event.msg.meta.exchange,
-        Trace.messaging_destination_kind() => @messaging_destination_kind_exchange,
-        Trace.messaging_temp_destination() => !event.msg.meta.persistent,
-        Trace.messaging_protocol() => @messaging_protocol,
-        Trace.messaging_protocol_version() => @messaging_protocol_version,
-        Trace.messaging_message_id() => event.msg.meta.message_id,
-        Trace.messaging_rabbitmq_routing_key() => event.msg.meta.routing_key,
-        :"messaging.rabbitmq.app_id" => event.msg.meta.app_id,
-        :"messaging.rabbitmq.content_type" => event.msg.meta.content_type
+        MessagingAttributes.messaging_operation_type() => @messaging_operation_process,
+        MessagingAttributes.messaging_system() => @messaging_system,
+        MessagingAttributes.messaging_destination_name() => event.msg.meta.exchange,
+        MessagingAttributes.messaging_destination_temporary() => !event.msg.meta.persistent,
+        MessagingAttributes.messaging_message_id() => event.msg.meta.message_id,
+        MessagingAttributes.messaging_rabbitmq_destination_routing_key() =>
+          event.msg.meta.routing_key,
+        MessagingAttributes.messaging_consumer_group_name() => event.msg.meta.app_id,
+        MessagingAttributes.messaging_client_id() => client_id()
       }
 
     :otel_propagator_text_map.extract(map_headers(event.msg.meta.headers))
@@ -107,17 +102,15 @@ defmodule OpentelemetryReactiveCommons do
   def handle_message_replied(_event, _measurements, event, _config) do
     attributes =
       %{
-        Trace.messaging_operation() => @messaging_operation_process,
-        Trace.messaging_system() => @messaging_system,
-        Trace.messaging_destination() => event.meta.exchange,
-        Trace.messaging_destination_kind() => @messaging_destination_kind_exchange,
-        Trace.messaging_temp_destination() => !event.meta.persistent,
-        Trace.messaging_protocol() => @messaging_protocol,
-        Trace.messaging_protocol_version() => @messaging_protocol_version,
-        Trace.messaging_message_id() => event.meta.message_id,
-        Trace.messaging_rabbitmq_routing_key() => event.meta.routing_key,
-        :"messaging.rabbitmq.app_id" => event.meta.app_id,
-        :"messaging.rabbitmq.content_type" => event.meta.content_type
+        MessagingAttributes.messaging_operation_type() => @messaging_operation_process,
+        MessagingAttributes.messaging_system() => @messaging_system,
+        MessagingAttributes.messaging_destination_name() => event.meta.exchange,
+        MessagingAttributes.messaging_destination_temporary() => !event.meta.persistent,
+        MessagingAttributes.messaging_message_id() => event.meta.message_id,
+        MessagingAttributes.messaging_rabbitmq_destination_routing_key() =>
+          event.meta.routing_key,
+        MessagingAttributes.messaging_consumer_group_name() => event.meta.app_id,
+        MessagingAttributes.messaging_client_id() => client_id()
       }
 
     :otel_propagator_text_map.extract(map_headers(event.meta.headers))
@@ -146,44 +139,58 @@ defmodule OpentelemetryReactiveCommons do
 
     attributes =
       %{
-        Trace.messaging_operation() => @messaging_operation_send,
-        Trace.messaging_system() => @messaging_system,
-        Trace.messaging_destination() => meta.exchange,
-        Trace.messaging_destination_kind() => @messaging_destination_kind_exchange,
-        Trace.messaging_temp_destination() => !meta.options[:persistent],
-        Trace.messaging_protocol() => @messaging_protocol,
-        Trace.messaging_protocol_version() => @messaging_protocol_version,
-        Trace.messaging_message_id() => meta.options[:message_id],
-        Trace.messaging_rabbitmq_routing_key() => meta.routing_key,
-        :"messaging.rabbitmq.app_id" => meta.options[:app_id],
-        :"messaging.rabbitmq.content_type" => meta.options[:content_type]
+        MessagingAttributes.messaging_operation_type() => @messaging_operation_send,
+        MessagingAttributes.messaging_system() => @messaging_system,
+        MessagingAttributes.messaging_destination_name() => meta.exchange,
+        MessagingAttributes.messaging_destination_temporary() => !meta.options[:persistent],
+        MessagingAttributes.messaging_message_id() => meta.options[:message_id],
+        MessagingAttributes.messaging_rabbitmq_destination_routing_key() => meta.routing_key,
+        MessagingAttributes.messaging_consumer_group_name() => meta.options[:app_id],
+        MessagingAttributes.messaging_client_id() => client_id()
       }
 
     parent_context = OpentelemetryProcessPropagator.fetch_ctx(meta.caller)
 
-    parent_token =
-      if parent_context != :undefined do
-        OpenTelemetry.Ctx.attach(parent_context)
-      else
-        :undefined
-      end
+    span_opts = %{
+      start_time: start_time,
+      kind: :producer,
+      attributes: attributes
+    }
 
-    s =
-      OpenTelemetry.Tracer.start_span(@span_name_publish, %{
-        start_time: start_time,
-        kind: :producer,
-        attributes: attributes
-      })
+    case parent_context do
+      :undefined ->
+        record_publish_span(meta, span_opts)
+
+      ctx ->
+        token = OpenTelemetry.Ctx.attach(ctx)
+
+        try do
+          record_publish_span(meta, span_opts)
+        after
+          OpenTelemetry.Ctx.detach(token)
+        end
+    end
+  end
+
+  defp record_publish_span(meta, span_opts) do
+    s = OpenTelemetry.Tracer.start_span(@span_name_publish, span_opts)
 
     if meta[:result] !== :ok do
       OpenTelemetry.Span.set_status(s, OpenTelemetry.status(:error, format_error(meta.result)))
     end
 
     OpenTelemetry.Span.end_span(s)
+  end
 
-    if parent_token != :undefined do
-      OpenTelemetry.Ctx.detach(parent_token)
-    end
+  defp client_id do
+    Application.get_env(:opentelemetry_reactive_commons, :client_id)
+  end
+
+  defp set_client_id do
+    {:ok, hostname} = :inet.gethostname()
+    client_id = to_string(hostname)
+
+    Application.put_env(:opentelemetry_reactive_commons, :client_id, client_id)
   end
 
   defp format_error({:error, reason}), do: inspect(reason)

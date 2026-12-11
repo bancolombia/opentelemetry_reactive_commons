@@ -13,8 +13,16 @@ dependencies in `mix.exs`:
 ```elixir
   def deps do
     [
-      {:opentelemetry_reactive_commons, "~> 0.1"}
+      {:opentelemetry_reactive_commons, "~> 1.0"}
     ]
+  end
+```
+
+```elixir
+  def start(_type, _args) do
+    OpentelemetryReactiveCommons.setup()
+
+    # ...
   end
 ```
 
