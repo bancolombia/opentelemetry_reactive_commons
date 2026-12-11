@@ -5,7 +5,6 @@ defmodule OpentelemetryReactiveCommonsTest do
   use ExUnit.Case, async: false
 
   require OpenTelemetry.Tracer
-  require OpenTelemetry.Span
   require Record
 
   for {name, spec} <- Record.extract_all(from_lib: "opentelemetry/include/otel_span.hrl") do
@@ -14,6 +13,38 @@ defmodule OpentelemetryReactiveCommonsTest do
 
   for {name, spec} <- Record.extract_all(from_lib: "opentelemetry_api/include/opentelemetry.hrl") do
     Record.defrecord(name, spec)
+  end
+
+  defp message_meta(overrides \\ []) do
+    Map.merge(
+      %{
+        exchange: "exchange_name",
+        persistent: true,
+        message_id: "message_id",
+        routing_key: "SampleEvent",
+        app_id: "app_id",
+        content_type: "application/json",
+        headers: []
+      },
+      Map.new(overrides)
+    )
+  end
+
+  defp configured_client_id do
+    Application.fetch_env!(:opentelemetry_reactive_commons, :client_id)
+  end
+
+  defp expected_attributes(operation_type) do
+    %{
+      :"messaging.destination.name" => "exchange_name",
+      :"messaging.destination.temporary" => false,
+      :"messaging.message.id" => "message_id",
+      :"messaging.operation.type" => operation_type,
+      :"messaging.rabbitmq.destination.routing_key" => "SampleEvent",
+      :"messaging.consumer.group.name" => "app_id",
+      :"messaging.client.id" => configured_client_id(),
+      :"messaging.system" => "rabbitmq"
+    }
   end
 
   setup do
@@ -29,17 +60,7 @@ defmodule OpentelemetryReactiveCommonsTest do
   test "record span on success event procesing" do
     OpentelemetryReactiveCommons.setup()
 
-    msg = %{
-      meta: %{
-        exchange: "exchange_name",
-        persistent: true,
-        message_id: "message_id",
-        routing_key: "SampleEvent",
-        app_id: "app_id",
-        content_type: "application/json",
-        headers: []
-      }
-    }
+    msg = %{meta: message_meta()}
 
     :telemetry.execute([:async, :message, :start], %{}, %{msg: msg})
     start = :opentelemetry.timestamp()
@@ -59,37 +80,14 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "process",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("process")
     assert :undefined = status
   end
 
   test "records span on failed processing" do
     OpentelemetryReactiveCommons.setup()
 
-    msg = %{
-      meta: %{
-        exchange: "exchange_name",
-        persistent: true,
-        message_id: "message_id",
-        routing_key: "SampleEvent",
-        app_id: "app_id",
-        content_type: "application/json",
-        headers: []
-      }
-    }
+    msg = %{meta: message_meta()}
 
     :telemetry.execute([:async, :message, :start], %{}, %{msg: msg})
     start = :opentelemetry.timestamp()
@@ -109,20 +107,7 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "process",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("process")
     assert {:status, :error, "failed"} = status
   end
 
@@ -157,20 +142,7 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "send",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("send")
     assert :undefined = status
   end
 
@@ -205,35 +177,14 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "send",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("send")
     assert {:status, :error, ":closed"} = status
   end
 
   test "record span on success query replied" do
     OpentelemetryReactiveCommons.setup()
 
-    meta = %{
-      exchange: "exchange_name",
-      persistent: true,
-      message_id: "message_id",
-      routing_key: "SampleEvent",
-      app_id: "app_id",
-      content_type: "application/json",
-      headers: []
-    }
+    meta = message_meta()
 
     :telemetry.execute(
       [:async, :message, :replied],
@@ -249,35 +200,14 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "process",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("process")
     assert :undefined = status
   end
 
   test "record span on success query replied but no process waiting response" do
     OpentelemetryReactiveCommons.setup()
 
-    meta = %{
-      exchange: "exchange_name",
-      persistent: true,
-      message_id: "message_id",
-      routing_key: "SampleEvent",
-      app_id: "app_id",
-      content_type: "application/json",
-      headers: []
-    }
+    meta = message_meta()
 
     :telemetry.execute(
       [:async, :message, :replied],
@@ -293,20 +223,7 @@ defmodule OpentelemetryReactiveCommonsTest do
                       status: status
                     )}
 
-    assert %{
-             "messaging.destination": "exchange_name",
-             "messaging.destination_kind": "exchange",
-             "messaging.message_id": "message_id",
-             "messaging.operation": "process",
-             "messaging.protocol": "AMQP",
-             "messaging.protocol_version": "0.9.1",
-             "messaging.rabbitmq.app_id": "app_id",
-             "messaging.rabbitmq.content_type": "application/json",
-             "messaging.rabbitmq.routing_key": "SampleEvent",
-             "messaging.system": "rabbitmq",
-             "messaging.temp_destination": false
-           } = :otel_attributes.map(attributes)
-
+    assert :otel_attributes.map(attributes) == expected_attributes("process")
     assert {:status, :error, ":no_route"} = status
   end
 
